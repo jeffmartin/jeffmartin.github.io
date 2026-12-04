@@ -87,6 +87,9 @@ function createCommandGame() {
   vm.runInNewContext(scriptSource, context, { filename: 'script.js' });
   const form = elements['command-form'];
   const input = elements['command-input'];
+  function getButtons(parent) {
+    return parent.children.flatMap((child) => child.tagName === 'button' ? [child] : getButtons(child));
+  }
 
   return {
     command(text) {
@@ -97,11 +100,21 @@ function createCommandGame() {
     get rooms() { return vm.runInNewContext('rooms', context); },
     get output() { return elements['game-output'].children.map((line) => line.textContent).join('\n'); },
     get status() { return elements['status-pill'].textContent; },
-    get actionLabels() { return elements['room-actions'].children.map((button) => button.textContent); },
+    get actionLabels() { return getButtons(elements['room-actions']).map((button) => button.textContent); },
+    get actionGroupLabels() {
+      return elements['room-actions'].children
+        .filter((child) => child.tagName === 'details')
+        .map((group) => group.children[0].textContent);
+    },
+    openActionGroup(label) {
+      const group = elements['room-actions'].children.find((child) => child.tagName === 'details' && child.children[0].textContent === label);
+      assert.ok(group, `expected an action group labeled ${label}`);
+      group.open = true;
+    },
     get phase2LaunchHidden() { return elements['phase2-launch-btn'].hidden; },
     clickPhase2Launch() { elements['phase2-launch-btn'].listeners.click(); },
     clickAction(label) {
-      const button = elements['room-actions'].children.find((action) => action.textContent === label);
+      const button = getButtons(elements['room-actions']).find((action) => action.textContent === label);
       assert.ok(button, `expected an action button labeled ${label}`);
       button.listeners.click();
     },
@@ -524,6 +537,47 @@ test('navigation, scanner, and engine upgrades affect route and survey actions',
   gameSession.command('explore');
   assert.match(gameSession.output, /basic scanner module is required/i);
   assert.equal(planet.site.resources.some((resource) => resource.revealed), false);
+});
+
+test('Phase 2 action buttons provide named navigation and site trade actions', () => {
+  const gameSession = createPhase2CommandGame();
+  const planet = gameSession.state.phase2.destinations.find((route) => route.type === 'planet');
+
+  gameSession.command('north');
+  gameSession.command('east');
+  assert.ok(gameSession.actionGroupLabels.includes('Navigate to destination'));
+  assert.ok(gameSession.actionGroupLabels.includes('Craft item'));
+  assert.ok(gameSession.actionGroupLabels.includes('Upgrade systems'));
+  assert.ok(gameSession.actionLabels.includes('Cargo Hold'));
+  assert.ok(gameSession.actionLabels.includes('Mineral Stores'));
+  assert.ok(gameSession.actionLabels.includes('Ship Upgrades'));
+  assert.ok(gameSession.actionLabels.includes('Scan Sector'));
+  gameSession.openActionGroup('Craft item');
+  assert.ok(gameSession.actionLabels.includes('Craft mining laser'));
+  gameSession.openActionGroup('Navigate to destination');
+  gameSession.clickAction(`${planet.name} · planet · ${spaceSystems.routeFuelCost(gameSession.state, planet)} fuel`);
+  assert.equal(gameSession.state.phase2.travelling, true);
+  assert.equal(gameSession.state.phase2.routeId, planet.id);
+  gameSession.arrive();
+
+  assert.ok(gameSession.actionLabels.includes('Explore Site'));
+  assert.ok(gameSession.actionLabels.includes('Mine'));
+  assert.ok(gameSession.actionLabels.includes('Trade Menu'));
+  assert.ok(gameSession.actionLabels.includes('Cargo Hold'));
+  assert.ok(gameSession.actionGroupLabels.includes('Trade actions'));
+  gameSession.clickAction('Explore Site');
+  assert.ok(gameSession.state.ship.cargo.length > 0);
+  gameSession.openActionGroup('Trade actions');
+  assert.ok(gameSession.actionLabels.includes('Buy Supplies'));
+  assert.ok(gameSession.actionLabels.includes('Buy Fuel'));
+  assert.ok(gameSession.actionLabels.includes('Sell Cargo'));
+  const creditsBeforeCargoSale = gameSession.state.ship.credits;
+  gameSession.clickAction('Sell Cargo');
+  assert.equal(gameSession.state.ship.cargo.length, 0);
+  assert.ok(gameSession.state.ship.credits > creditsBeforeCargoSale);
+  gameSession.openActionGroup('Trade actions');
+  gameSession.clickAction('Buy Supplies');
+  assert.equal(gameSession.state.ship.supplies, 1);
 });
 
 test('station trade actions enforce credits and update ship supplies', () => {
@@ -1030,4 +1084,88 @@ test('ship upgrades and expanded crafting recipes improve player capabilities an
   gameSession.command('craft mining_laser');
   assert.ok(gameSession.state.ship.modules.includes('mining_laser'));
   assert.equal(gameSession.state.ship.upgrades.mining, initialMining + 2);
+});
+
+test('traveling to the final destination auto-boards, discovers new destinations, and allows traveling to any route', () => {
+  const gameSession = createPhase2CommandGame();
+  gameSession.command('north');
+  gameSession.command('east');
+
+  const initialCount = gameSession.state.phase2.destinations.length;
+  const firstDest = gameSession.state.phase2.destinations[0];
+  const finalDest = gameSession.state.phase2.destinations[initialCount - 1];
+
+  // Travel straight to the final destination on the list
+  gameSession.command(`travel to ${finalDest.name}`);
+  assert.equal(gameSession.state.phase2.travelling, true);
+  gameSession.arrive();
+  assert.equal(gameSession.state.phase2.currentDestination.id, finalDest.id);
+  assert.equal(gameSession.state.phase2.locationStatus, 'landed');
+
+  // New frontier destinations are discovered cleanly without duplicates
+  assert.equal(gameSession.state.phase2.destinations.length, initialCount + 3);
+  assert.equal(gameSession.state.destinations.length, initialCount + 3);
+  const uniqueIds = new Set(gameSession.state.phase2.destinations.map((d) => d.id));
+  assert.equal(uniqueIds.size, gameSession.state.phase2.destinations.length);
+  assert.match(gameSession.output, /uncharted signals/i);
+
+  // Invalid route or insufficient fuel while landed does not prematurely leave surface
+  gameSession.command('travel to nonexistent sector');
+  assert.equal(gameSession.state.phase2.locationStatus, 'landed');
+  const savedFuel = gameSession.state.ship.fuel;
+  gameSession.state.ship.fuel = 0;
+  gameSession.command(`travel to ${firstDest.name}`);
+  assert.equal(gameSession.state.phase2.locationStatus, 'landed');
+  gameSession.state.ship.fuel = Math.max(savedFuel, 120);
+
+  // Travel from the landed final destination to one of the newly discovered destinations without typing board
+  const discoveredDest = gameSession.state.phase2.destinations[initialCount];
+  gameSession.command(`travel to ${discoveredDest.name}`);
+  assert.equal(gameSession.state.phase2.travelling, true);
+  assert.match(gameSession.output, /Auto-boarding ship/);
+  gameSession.arrive();
+  assert.equal(gameSession.state.phase2.currentDestination.id, discoveredDest.id);
+
+  // Travel from there back to the first destination on the list without typing board
+  gameSession.command(`travel to ${firstDest.name}`);
+  assert.equal(gameSession.state.phase2.travelling, true);
+  gameSession.arrive();
+  assert.equal(gameSession.state.phase2.currentDestination.id, firstDest.id);
+});
+
+test('route fuel and travel time update dynamically based on current ship location', () => {
+  const gameSession = createPhase2CommandGame();
+  gameSession.command('north');
+  gameSession.command('east');
+
+  const destA = gameSession.state.phase2.destinations[0];
+  const destB = gameSession.state.phase2.destinations[gameSession.state.phase2.destinations.length - 1];
+
+  // Ensure coordinates produce distinct distances from home vs from destA
+  destA.x = 60;
+  destA.y = 0;
+  destB.x = 65;
+  destB.y = 0;
+
+  const fuelFromHomeToB = spaceSystems.routeFuelCost(gameSession.state, destB);
+  const timeFromHomeToB = spaceSystems.routeTravelTime(gameSession.state, destB);
+
+  gameSession.state.ship.fuel = 130;
+  gameSession.command(`travel to ${destA.name}`);
+  gameSession.arrive();
+
+  const fuelFromAToB = spaceSystems.routeFuelCost(gameSession.state, destB);
+  const timeFromAToB = spaceSystems.routeTravelTime(gameSession.state, destB);
+
+  assert.ok(fuelFromAToB < fuelFromHomeToB, `expected nearby destination fuel (${fuelFromAToB}) < home distance fuel (${fuelFromHomeToB})`);
+  assert.ok(timeFromAToB < timeFromHomeToB, `expected nearby destination ETA (${timeFromAToB}) < home distance ETA (${timeFromHomeToB})`);
+
+  // Flight console and travel timer both use the position-relative values
+  gameSession.command('flight');
+  assert.match(gameSession.output, new RegExp(`${destB.name}.*fuel ${fuelFromAToB} \\| eta ${timeFromAToB}s`));
+
+  const fuelBeforeLeg = gameSession.state.ship.fuel;
+  gameSession.command(`travel to ${destB.name}`);
+  assert.equal(gameSession.state.ship.fuel, fuelBeforeLeg - fuelFromAToB);
+  assert.equal(gameSession.timers[gameSession.timers.length - 1].delay, timeFromAToB * 1000);
 });
