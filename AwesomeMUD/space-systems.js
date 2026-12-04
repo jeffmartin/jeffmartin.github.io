@@ -494,9 +494,14 @@
             : createStationSite(siteSeed),
       });
     }
+    state.destinations = state.destinations || [];
+    state.phase2 = state.phase2 || {};
+    state.phase2.destinations = state.phase2.destinations || state.destinations;
     newDests.forEach(function(d) {
-      (state.destinations = state.destinations || []).push(d);
-      (state.phase2.destinations = state.phase2.destinations || []).push(d);
+      state.destinations.push(d);
+      if (state.phase2.destinations !== state.destinations) {
+        state.phase2.destinations.push(d);
+      }
     });
     return newDests;
   }

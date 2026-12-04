@@ -715,6 +715,32 @@ h1 {
     gap: 8px;
   }
 
+  .mobile-action-group {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .mobile-action-group > summary {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    padding: 8px 12px;
+    border: 1px solid rgba(126, 231, 255, 0.32);
+    border-radius: 8px;
+    background: rgba(24, 52, 75, 0.9);
+    color: var(--text);
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .mobile-action-group-buttons {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+
   .navigation-button {
     flex: 1 1 calc(50% - 8px);
     min-height: 48px;
@@ -741,6 +767,13 @@ h1 {
     font-weight: 700;
     cursor: pointer;
     touch-action: manipulation;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+
+  .mobile-action-group-buttons .room-action-button {
+    min-width: 0;
+    width: 100%;
   }
 
   .room-action-button:active {

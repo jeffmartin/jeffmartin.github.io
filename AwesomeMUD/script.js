@@ -212,6 +212,27 @@ if (hasDocument) {
     });
   }
 
+  function appendMobileActionGroup(label, groupActions) {
+    if (!groupActions.length) return;
+    const group = document.createElement('details');
+    group.className = 'mobile-action-group';
+    const summary = document.createElement('summary');
+    summary.textContent = label;
+    group.appendChild(summary);
+    const buttonList = document.createElement('div');
+    buttonList.className = 'mobile-action-group-buttons';
+    groupActions.forEach((action) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'room-action-button';
+      button.textContent = action.label;
+      button.addEventListener('click', () => parseCommand(action.command));
+      buttonList.appendChild(button);
+    });
+    group.appendChild(buttonList);
+    roomActionsEl.appendChild(group);
+  }
+
   function updateRoomActions() {
     if (!roomActionsEl) return;
     roomActionsEl.replaceChildren();
@@ -241,10 +262,44 @@ if (hasDocument) {
     }
 
     const actions = rooms[state.currentRoom].items.map((item) => ({ label: `Take ${item}`, command: `take ${item}` }));
-    if (state.currentRoom === 'commandDeck') {
-      actions.push({ label: state.gameWon ? 'Launch Phase 2' : 'Flight Console', command: 'flight' });
+    const actionGroups = [];
+    if (state.currentRoom === 'commandDeck' && !state.gameWon) {
+      actions.push({ label: 'Flight Console', command: 'flight' });
       actions.push({ label: 'Ship Status', command: 'ship' });
       actions.push({ label: 'Ship Modules', command: 'modules' });
+    } else if (state.currentRoom === 'commandDeck' && !state.phase2.travelling && state.phase2.locationStatus !== 'landed') {
+      actions.push({ label: 'Launch Phase 2', command: 'flight' });
+      actions.push({ label: 'Ship Status', command: 'ship' });
+      actions.push({ label: 'Ship Modules', command: 'modules' });
+      actions.push({ label: 'Cargo Hold', command: 'cargo' });
+      actions.push({ label: 'Mineral Stores', command: 'minerals' });
+      actions.push({ label: 'Ship Upgrades', command: 'upgrades' });
+      actions.push({ label: 'Scan Sector', command: 'scan' });
+    }
+    if (state.gameWon && state.currentRoom === 'commandDeck' && !state.phase2.travelling) {
+      actionGroups.push({
+        label: 'Navigate to destination',
+        actions: state.phase2.destinations.map((destination) => ({
+          label: `${destination.name} · ${destination.type} · ${routeFuelCost(state, destination)} fuel`,
+          command: `travel to ${destination.name}`,
+        })),
+      });
+    }
+    if (state.gameWon && (state.currentRoom === 'commandDeck' || state.phase2.travelling)) {
+      actionGroups.push({
+        label: 'Craft item',
+        actions: ['fuel_cell', 'alloy_patch', 'mining_laser', 'deep_scanner', 'shield_capacitor'].map((recipe) => ({
+          label: `Craft ${recipe.replaceAll('_', ' ')}`,
+          command: `craft ${recipe}`,
+        })),
+      });
+      actionGroups.push({
+        label: 'Upgrade systems',
+        actions: ['engine', 'mining', 'shield', 'cargo'].map((system) => ({
+          label: `Upgrade ${system}`,
+          command: `upgrade ${system}`,
+        })),
+      });
     }
     if (state.ship.supplies > 0) {
       actions.push({ label: 'Use Survival Pack', command: 'use survival pack' });
@@ -279,21 +334,40 @@ if (hasDocument) {
     }
     if (state.phase2.currentDestination && state.phase2.locationStatus === 'landed') {
       actions.push({ label: 'Explore Site', command: 'explore' });
-      actions.push({ label: 'Mine', command: 'mine' });
-      actions.push({ label: 'Trade', command: 'trade list' });
+      if (['asteroid', 'planet'].includes(state.phase2.currentDestination.type)) {
+        actions.push({ label: 'Mine', command: 'mine' });
+      }
+      actions.push({ label: 'Cargo Hold', command: 'cargo' });
+      actions.push({ label: 'Mineral Stores', command: 'minerals' });
+      actions.push({ label: 'Ship Upgrades', command: 'upgrades' });
+      actions.push({ label: 'Ship Status', command: 'ship' });
       if (['station', 'planet'].includes(state.phase2.currentDestination.type)) {
-        actions.push({ label: 'Buy Oxygen', command: 'trade buy oxygen' });
+        actions.push({ label: 'Trade Menu', command: 'trade list' });
+        const tradeActions = [{ label: 'Buy Supplies', command: 'trade buy supplies' }];
+        if (state.oxygenTurns < oxygenCapacity()) tradeActions.push({ label: 'Buy Oxygen', command: 'trade buy oxygen' });
+        if (state.ship.fuel < fuelCapacity(state.ship)) tradeActions.push({ label: 'Buy Fuel', command: 'trade buy fuel' });
+        if (state.ship.minerals > 0) tradeActions.push({ label: 'Sell Minerals', command: 'trade sell minerals' });
+        if (state.ship.cargo.length > 0) tradeActions.push({ label: 'Sell Cargo', command: 'trade sell cargo' });
+        actionGroups.push({ label: 'Trade actions', actions: tradeActions });
       }
       actions.push({ label: 'Board Ship', command: 'board' });
     } else if (state.phase2.currentDestination && state.phase2.locationStatus === 'orbit') {
       actions.push({ label: 'Land at Site', command: 'land' });
+      actions.push({ label: 'Scan Sector', command: 'scan' });
+      actions.push({ label: 'Cargo Hold', command: 'cargo' });
+      actions.push({ label: 'Mineral Stores', command: 'minerals' });
+      actions.push({ label: 'Ship Upgrades', command: 'upgrades' });
     }
     if (state.phase2.travelling) {
-      actions.push({ label: 'Craft', command: 'craft fuel_cell' });
       actions.push({ label: 'Ship Status', command: 'ship' });
       actions.push({ label: 'Inspect Modules', command: 'modules' });
+      actions.push({ label: 'Cargo Hold', command: 'cargo' });
+      actions.push({ label: 'Mineral Stores', command: 'minerals' });
+      actions.push({ label: 'Scan Sector', command: 'scan' });
     }
 
+    const navigationGroup = actionGroups.find((group) => group.label === 'Navigate to destination');
+    if (navigationGroup) appendMobileActionGroup(navigationGroup.label, navigationGroup.actions);
     actions.forEach((action) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -302,6 +376,9 @@ if (hasDocument) {
       button.addEventListener('click', () => parseCommand(action.command));
       roomActionsEl.appendChild(button);
     });
+    actionGroups
+      .filter((group) => group !== navigationGroup)
+      .forEach(({ label, actions: groupActions }) => appendMobileActionGroup(label, groupActions));
   }
 
   const roomPositions = {

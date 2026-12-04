@@ -449,15 +449,9 @@
         return false;
       }
 
-      // Auto-board when landed so the player doesn't need to type 'board' first
-      if (state.phase2.locationStatus === 'landed') {
-        const prevDest = state.phase2.currentDestination;
-        state.phase2.locationStatus = 'orbit';
-        state.phase2.activeZone = null;
-        state.currentRoom = 'commandDeck';
-        if (prevDest) {
-          appendLine('Auto-boarding ship. Departing orbit above ' + prevDest.name + '.', 'system');
-        }
+      if (state.phase2.travelling) {
+        appendLine('Already in transit.', 'warning');
+        return false;
       }
 
       const routeName = normalizeTravelDestination(input);
@@ -470,6 +464,22 @@
         appendLine('No route matches ' + routeName + '. Use the flight console list to choose a destination.', 'warning');
         return false;
       }
+      const fuelNeeded = routeFuelCost(state, destination);
+      if ((state.ship.fuel || 0) < fuelNeeded) {
+        appendLine('Not enough fuel for ' + destination.name + '.', 'warning');
+        return false;
+      }
+
+      // Auto-board when landed so the player doesn't need to type 'board' first
+      if (state.phase2.locationStatus === 'landed') {
+        const prevDest = state.phase2.currentDestination;
+        state.phase2.locationStatus = 'orbit';
+        state.phase2.activeZone = null;
+        state.currentRoom = 'commandDeck';
+        if (prevDest) {
+          appendLine('Auto-boarding ship. Departing orbit above ' + prevDest.name + '.', 'system');
+        }
+      }
       const started = startFlight(state, destination.id, (arrivedDestination) => {
         appendLine('Arrival confirmed: ' + arrivedDestination.name + '. You are now at the ' + arrivedDestination.type + ' site.', 'system');
         appendLine('Hazard: ' + arrivedDestination.hazard + '. Reward: ' + arrivedDestination.reward + '.', 'info');
@@ -479,9 +489,11 @@
         } else if (reward) {
           appendLine('Route logged. ' + reward.message, 'system');
         }
-        // Discover new destinations when unvisited count drops low
-        const unvisited = (state.phase2.destinations || []).filter(function(d) { return !d.visited; });
-        if (unvisited.length <= 1 && typeof discoverNewDestinations === 'function') {
+        // Discover new destinations when unvisited count drops low or when reaching the final destination on the list
+        const dests = state.phase2.destinations || [];
+        const unvisited = dests.filter(function(d) { return !d.visited; });
+        const isLastListed = dests.length > 0 && dests[dests.length - 1].id === arrivedDestination.id;
+        if ((unvisited.length <= 1 || isLastListed) && typeof discoverNewDestinations === 'function') {
           const newDests = discoverNewDestinations(state, 3);
           if (newDests.length > 0) {
             appendLine('Long-range sensors detect ' + newDests.length + ' uncharted signals in this sector.', 'system');
